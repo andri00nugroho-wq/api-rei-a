@@ -1,0 +1,730 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  Activity,
+  Building2,
+  Check,
+  Code2,
+  Copy,
+  Database,
+  KeyRound,
+  Plus,
+  RefreshCw,
+  Search,
+  ShieldCheck,
+  Trash2,
+  Users,
+} from "lucide-react";
+import {
+  API_BASE_URL,
+  ApiKeyItem,
+  DashboardStats,
+  Employee,
+  api,
+} from "@/lib/api";
+
+type TabType = "employees" | "keys" | "docs";
+
+export default function DashboardPage() {
+  const [activeTab, setActiveTab] = useState<TabType>("employees");
+  const [stats, setStats] = useState<DashboardStats | null>(null);
+  const [employees, setEmployees] = useState<Employee[]>([]);
+  const [keys, setKeys] = useState<ApiKeyItem[]>([]);
+
+  const [search, setSearch] = useState("");
+  const [companyFilter, setCompanyFilter] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [syncing, setSyncing] = useState(false);
+  const [notice, setNotice] = useState<{
+    type: "success" | "error";
+    text: string;
+  } | null>(null);
+
+  // Create API key state
+  const [newKeyName, setNewKeyName] = useState("");
+  const [creatingKey, setCreatingKey] = useState(false);
+  const [revealedKey, setRevealedKey] = useState<string | null>(null);
+  const [copiedKey, setCopiedKey] = useState(false);
+
+  // Live API tester state
+  const [testApiKey, setTestApiKey] = useState("");
+  const [testNip, setTestNip] = useState("");
+  const [testResult, setTestResult] = useState<string>("");
+  const [testingApi, setTestingApi] = useState(false);
+
+  const loadAll = useCallback(async () => {
+    try {
+      setLoading(true);
+      const [statsRes, empRes, keysRes] = await Promise.all([
+        api.getStats(),
+        api.getEmployees(),
+        api.getKeys(),
+      ]);
+      setStats(statsRes);
+      setEmployees(empRes.data);
+      setKeys(keysRes);
+    } catch (err) {
+      setNotice({
+        type: "error",
+        text: `Gagal terhubung ke backend (${API_BASE_URL}): ${
+          err instanceof Error ? err.message : "Unknown error"
+        }`,
+      });
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadAll();
+  }, [loadAll]);
+
+  const companies = useMemo(() => {
+    const set = new Set(employees.map((e) => e.perusahaan).filter(Boolean));
+    return Array.from(set).sort();
+  }, [employees]);
+
+  const filteredEmployees = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return employees.filter((e) => {
+      if (companyFilter && e.perusahaan !== companyFilter) return false;
+      if (!q) return true;
+      return [
+        e.nip,
+        e.nama,
+        e.cabang,
+        e.perusahaan,
+        e.sub_divisi,
+        e.posisi_jabatan,
+        e.kategori_jabatan,
+      ]
+        .join(" ")
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [employees, search, companyFilter]);
+
+  async function handleSync() {
+    setSyncing(true);
+    setNotice(null);
+    try {
+      const res = await api.syncSheet();
+      setNotice({
+        type: res.status === "success" ? "success" : "error",
+        text: res.message,
+      });
+      await loadAll();
+    } catch (err) {
+      setNotice({
+        type: "error",
+        text: err instanceof Error ? err.message : "Gagal sinkronisasi",
+      });
+    } finally {
+      setSyncing(false);
+    }
+  }
+
+  async function handleSeedSample() {
+    setSyncing(true);
+    setNotice(null);
+    try {
+      const res = await api.seedSample();
+      setNotice({ type: "success", text: res.message });
+      await loadAll();
+    } catch (err) {
+      setNotice({
+        type: "error",
+        text: err instanceof Error ? err.message : "Gagal memuat sample",
+      });
+    } finally {
+      setSyncing(false);
+    }
+  }
+
+  async function handleCreateKey(e: React.FormEvent) {
+    e.preventDefault();
+    if (!newKeyName.trim()) return;
+    setCreatingKey(true);
+    setNotice(null);
+    try {
+      const res = await api.createKey(newKeyName.trim());
+      setRevealedKey(res.api_key);
+      setTestApiKey(res.api_key);
+      setNewKeyName("");
+      await loadAll();
+    } catch (err) {
+      setNotice({
+        type: "error",
+        text: err instanceof Error ? err.message : "Gagal membuat API Key",
+      });
+    } finally {
+      setCreatingKey(false);
+    }
+  }
+
+  async function handleToggleKey(id: number) {
+    try {
+      await api.toggleKey(id);
+      await loadAll();
+    } catch (err) {
+      setNotice({
+        type: "error",
+        text: err instanceof Error ? err.message : "Gagal mengubah status key",
+      });
+    }
+  }
+
+  async function handleDeleteKey(id: number) {
+    try {
+      await api.deleteKey(id);
+      await loadAll();
+    } catch (err) {
+      setNotice({
+        type: "error",
+        text: err instanceof Error ? err.message : "Gagal menghapus API Key",
+      });
+    }
+  }
+
+  async function copyText(text: string) {
+    await navigator.clipboard.writeText(text);
+    setCopiedKey(true);
+    setTimeout(() => setCopiedKey(false), 2000);
+  }
+
+  async function handleTestApi() {
+    setTestingApi(true);
+    setTestResult("");
+    try {
+      const endpoint = testNip.trim()
+        ? `${API_BASE_URL}/api/v1/employees/${encodeURIComponent(testNip.trim())}`
+        : `${API_BASE_URL}/api/v1/employees?limit=10`;
+      const res = await fetch(endpoint, {
+        headers: {
+          "X-API-Key": testApiKey.trim(),
+        },
+      });
+      const json = await res.json();
+      setTestResult(JSON.stringify(json, null, 2));
+      await loadAll();
+    } catch (err) {
+      setTestResult(
+        JSON.stringify(
+          { error: err instanceof Error ? err.message : "Request failed" },
+          null,
+          2
+        )
+      );
+    } finally {
+      setTestingApi(false);
+    }
+  }
+
+  return (
+    <div className="min-h-screen bg-slate-50">
+      {/* Header */}
+      <header className="border-b border-slate-200 bg-white">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-6 py-4">
+          <div>
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-500 text-white font-bold shadow-xs">
+                REI
+              </div>
+              <div>
+                <h1 className="text-lg font-extrabold tracking-tight text-slate-900">
+                  Dashboard API Karyawan
+                </h1>
+                <p className="text-xs font-medium text-slate-500">
+                  Google Sheets &bull; PostgreSQL 17 &bull; Python FastAPI
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            <button
+              onClick={handleSeedSample}
+              disabled={syncing}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
+            >
+              <Database className="h-3.5 w-3.5 text-slate-500" />
+              Muat Contoh
+            </button>
+            <button
+              onClick={handleSync}
+              disabled={syncing}
+              className="inline-flex items-center gap-2 rounded-xl bg-amber-500 px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-amber-600 disabled:opacity-50"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`}
+              />
+              {syncing ? "Menyinkronkan..." : "Sync Google Sheet"}
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-6xl px-6 py-6 space-y-6">
+        {/* Notice Banner */}
+        {notice && (
+          <div
+            className={`rounded-xl border px-4 py-3 text-sm font-semibold ${
+              notice.type === "success"
+                ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                : "border-rose-200 bg-rose-50 text-rose-800"
+            }`}
+          >
+            {notice.text}
+          </div>
+        )}
+
+        {/* Stats Cards */}
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="rounded-2xl border border-slate-200 bg-white p-4">
+            <div className="flex items-center justify-between text-slate-500">
+              <span className="text-xs font-bold uppercase tracking-wider">
+                Total Karyawan
+              </span>
+              <Users className="h-4 w-4 text-amber-500" />
+            </div>
+            <p className="mt-2 text-2xl font-extrabold text-slate-900">
+              {stats?.total_employees ?? 0}
+            </p>
+          </div>
+
+          <div className="rounded-2xl border border-slate-200 bg-white p-4">
+            <div className="flex items-center justify-between text-slate-500">
+              <span className="text-xs font-bold uppercase tracking-wider">
+                Perusahaan
+              </span>
+              <Building2 className="h-4 w-4 text-sky-500" />
+            </div>
+            <p className="mt-2 text-2xl font-extrabold text-slate-900">
+              {stats?.total_companies ?? 0}
+            </p>
+          </div>
+
+          <div className="rounded-2xl border border-slate-200 bg-white p-4">
+            <div className="flex items-center justify-between text-slate-500">
+              <span className="text-xs font-bold uppercase tracking-wider">
+                API Key Aktif
+              </span>
+              <KeyRound className="h-4 w-4 text-emerald-500" />
+            </div>
+            <p className="mt-2 text-2xl font-extrabold text-slate-900">
+              {stats?.active_api_keys ?? 0}
+            </p>
+          </div>
+
+          <div className="rounded-2xl border border-slate-200 bg-white p-4">
+            <div className="flex items-center justify-between text-slate-500">
+              <span className="text-xs font-bold uppercase tracking-wider">
+                Total Request API
+              </span>
+              <Activity className="h-4 w-4 text-violet-500" />
+            </div>
+            <p className="mt-2 text-2xl font-extrabold text-slate-900">
+              {stats?.total_api_requests ?? 0}
+            </p>
+          </div>
+        </div>
+
+        {/* Navigation Tabs */}
+        <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3">
+          <button
+            onClick={() => setActiveTab("employees")}
+            className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-bold transition ${
+              activeTab === "employees"
+                ? "bg-slate-900 text-white"
+                : "bg-white text-slate-600 border border-slate-200 hover:bg-slate-100"
+            }`}
+          >
+            <Users className="h-4 w-4" />
+            Data Karyawan
+          </button>
+
+          <button
+            onClick={() => setActiveTab("keys")}
+            className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-bold transition ${
+              activeTab === "keys"
+                ? "bg-slate-900 text-white"
+                : "bg-white text-slate-600 border border-slate-200 hover:bg-slate-100"
+            }`}
+          >
+            <KeyRound className="h-4 w-4" />
+            API Keys
+          </button>
+
+          <button
+            onClick={() => setActiveTab("docs")}
+            className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-bold transition ${
+              activeTab === "docs"
+                ? "bg-slate-900 text-white"
+                : "bg-white text-slate-600 border border-slate-200 hover:bg-slate-100"
+            }`}
+          >
+            <Code2 className="h-4 w-4" />
+            Lihat &amp; Test API
+          </button>
+        </div>
+
+        {/* TAB 1: Data Karyawan */}
+        {activeTab === "employees" && (
+          <section className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 p-4">
+              <div className="relative flex-1 min-w-[220px]">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Cari NIP, Nama, Cabang, Perusahaan, Jabatan..."
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-sm font-medium text-slate-800 outline-none focus:border-amber-500 focus:bg-white"
+                />
+              </div>
+
+              <select
+                value={companyFilter}
+                onChange={(e) => setCompanyFilter(e.target.value)}
+                className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-semibold text-slate-700 outline-none focus:border-amber-500"
+              >
+                <option value="">Semua Perusahaan</option>
+                {companies.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="bg-slate-50 text-xs font-extrabold uppercase tracking-wider text-slate-500">
+                  <tr>
+                    <th className="px-4 py-3">NIP</th>
+                    <th className="px-4 py-3">Nama</th>
+                    <th className="px-4 py-3">Cabang</th>
+                    <th className="px-4 py-3">Perusahaan</th>
+                    <th className="px-4 py-3">Sub Divisi</th>
+                    <th className="px-4 py-3">Posisi/Jabatan</th>
+                    <th className="px-4 py-3">Kategori Jabatan</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {loading ? (
+                    <tr>
+                      <td
+                        colSpan={7}
+                        className="px-4 py-10 text-center text-slate-400 font-semibold"
+                      >
+                        Memuat data...
+                      </td>
+                    </tr>
+                  ) : filteredEmployees.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={7}
+                        className="px-4 py-10 text-center text-slate-400 font-semibold"
+                      >
+                        Belum ada data karyawan. Klik{" "}
+                        <span className="text-amber-600">Sync Google Sheet</span>{" "}
+                        atau <span className="text-slate-700">Muat Contoh</span>.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredEmployees.map((emp) => (
+                      <tr key={emp.nip} className="hover:bg-slate-50/70">
+                        <td className="whitespace-nowrap px-4 py-3 font-mono text-xs font-bold text-slate-700">
+                          {emp.nip}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3 font-bold text-slate-900">
+                          {emp.nama}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3 text-slate-600">
+                          {emp.cabang || "-"}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3 text-slate-700 font-medium">
+                          {emp.perusahaan || "-"}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3">
+                          <span className="inline-flex rounded-lg bg-slate-100 px-2.5 py-0.5 text-xs font-bold text-slate-700">
+                            {emp.sub_divisi || "-"}
+                          </span>
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3 text-slate-700">
+                          {emp.posisi_jabatan || "-"}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3">
+                          <span className="inline-flex rounded-lg bg-amber-50 px-2.5 py-0.5 text-xs font-bold text-amber-700">
+                            {emp.kategori_jabatan || "-"}
+                          </span>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        )}
+
+        {/* TAB 2: API Keys */}
+        {activeTab === "keys" && (
+          <section className="space-y-4">
+            {/* Create Key Form */}
+            <div className="rounded-2xl border border-slate-200 bg-white p-5">
+              <h2 className="text-base font-extrabold text-slate-900">
+                Buat API Key Baru
+              </h2>
+              <p className="mt-0.5 text-xs font-medium text-slate-500">
+                Gunakan API Key ini pada header{" "}
+                <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-slate-700">
+                  X-API-Key
+                </code>{" "}
+                untuk mengakses endpoint karyawan.
+              </p>
+
+              <form
+                onSubmit={handleCreateKey}
+                className="mt-4 flex flex-wrap gap-3"
+              >
+                <input
+                  type="text"
+                  required
+                  value={newKeyName}
+                  onChange={(e) => setNewKeyName(e.target.value)}
+                  placeholder="Nama aplikasi (contoh: HRIS Internal, Absensi App)"
+                  className="flex-1 min-w-[240px] rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-sm font-medium outline-none focus:border-amber-500 focus:bg-white"
+                />
+                <button
+                  type="submit"
+                  disabled={creatingKey}
+                  className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2 text-sm font-bold text-white transition hover:bg-slate-800 disabled:opacity-50"
+                >
+                  <Plus className="h-4 w-4" />
+                  {creatingKey ? "Membuat..." : "Generate API Key"}
+                </button>
+              </form>
+
+              {revealedKey && (
+                <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-4">
+                  <p className="text-xs font-bold text-emerald-800">
+                    API Key berhasil dibuat! Simpan sekarang karena hanya
+                    ditampilkan sekali:
+                  </p>
+                  <div className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-white px-3 py-2">
+                    <code className="overflow-x-auto font-mono text-xs font-bold text-slate-800">
+                      {revealedKey}
+                    </code>
+                    <button
+                      type="button"
+                      onClick={() => copyText(revealedKey)}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
+                    >
+                      {copiedKey ? (
+                        <>
+                          <Check className="h-3.5 w-3.5" /> Tersalin
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3.5 w-3.5" /> Salin
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Keys Table */}
+            <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead className="bg-slate-50 text-xs font-extrabold uppercase tracking-wider text-slate-500">
+                    <tr>
+                      <th className="px-4 py-3">Nama</th>
+                      <th className="px-4 py-3">Prefix</th>
+                      <th className="px-4 py-3">Status</th>
+                      <th className="px-4 py-3">Total Request</th>
+                      <th className="px-4 py-3">Terakhir Dipakai</th>
+                      <th className="px-4 py-3 text-right">Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {keys.length === 0 ? (
+                      <tr>
+                        <td
+                          colSpan={6}
+                          className="px-4 py-8 text-center text-slate-400 font-semibold"
+                        >
+                          Belum ada API Key. Buat satu di atas.
+                        </td>
+                      </tr>
+                    ) : (
+                      keys.map((k) => (
+                        <tr key={k.id} className="hover:bg-slate-50/70">
+                          <td className="px-4 py-3 font-bold text-slate-900">
+                            {k.name}
+                          </td>
+                          <td className="px-4 py-3 font-mono text-xs text-slate-600">
+                            {k.key_prefix}...
+                          </td>
+                          <td className="px-4 py-3">
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-0.5 text-xs font-bold ${
+                                k.is_active
+                                  ? "bg-emerald-50 text-emerald-700"
+                                  : "bg-slate-100 text-slate-500"
+                              }`}
+                            >
+                              <ShieldCheck className="h-3 w-3" />
+                              {k.is_active ? "Aktif" : "Nonaktif"}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 font-semibold text-slate-700">
+                            {k.request_count}
+                          </td>
+                          <td className="px-4 py-3 text-xs text-slate-500">
+                            {k.last_used_at
+                              ? new Date(k.last_used_at).toLocaleString("id-ID")
+                              : "Belum pernah"}
+                          </td>
+                          <td className="px-4 py-3 text-right space-x-2">
+                            <button
+                              onClick={() => handleToggleKey(k.id)}
+                              className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-bold text-slate-700 hover:bg-slate-100"
+                            >
+                              {k.is_active ? "Nonaktifkan" : "Aktifkan"}
+                            </button>
+                            <button
+                              onClick={() => handleDeleteKey(k.id)}
+                              className="inline-flex items-center rounded-lg border border-rose-200 px-2.5 py-1 text-xs font-bold text-rose-600 hover:bg-rose-50"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* TAB 3: API Docs & Tester */}
+        {activeTab === "docs" && (
+          <section className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
+              <div>
+                <h2 className="text-base font-extrabold text-slate-900">
+                  Endpoint Public API
+                </h2>
+                <p className="mt-0.5 text-xs font-medium text-slate-500">
+                  Base URL:{" "}
+                  <code className="font-mono font-bold text-slate-800">
+                    {API_BASE_URL}
+                  </code>
+                </p>
+              </div>
+
+              <div className="space-y-3 text-xs">
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                  <div className="flex items-center gap-2">
+                    <span className="rounded bg-emerald-600 px-2 py-0.5 font-mono text-[11px] font-bold text-white">
+                      GET
+                    </span>
+                    <code className="font-mono font-bold text-slate-800">
+                      /api/v1/employees
+                    </code>
+                  </div>
+                  <p className="mt-1.5 text-slate-600">
+                    Ambil daftar karyawan. Query opsional:{" "}
+                    <code>search</code>, <code>perusahaan</code>,{" "}
+                    <code>sub_divisi</code>, <code>kategori_jabatan</code>,{" "}
+                    <code>limit</code>, <code>offset</code>.
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                  <div className="flex items-center gap-2">
+                    <span className="rounded bg-emerald-600 px-2 py-0.5 font-mono text-[11px] font-bold text-white">
+                      GET
+                    </span>
+                    <code className="font-mono font-bold text-slate-800">
+                      /api/v1/employees/{"{nip}"}
+                    </code>
+                  </div>
+                  <p className="mt-1.5 text-slate-600">
+                    Ambil detail satu karyawan berdasarkan NIP (contoh:{" "}
+                    <code>EMA.0821001</code>).
+                  </p>
+                </div>
+              </div>
+
+              <div>
+                <p className="text-xs font-bold text-slate-700 mb-1.5">
+                  Contoh cURL:
+                </p>
+                <pre className="overflow-x-auto rounded-xl bg-slate-900 p-3.5 font-mono text-xs text-slate-100">
+{`curl -H "X-API-Key: ${testApiKey || "rei_YOUR_API_KEY"}" \\
+  "${API_BASE_URL}/api/v1/employees"`}
+                </pre>
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
+              <h2 className="text-base font-extrabold text-slate-900">
+                Test API Langsung
+              </h2>
+
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">
+                    API Key (X-API-Key)
+                  </label>
+                  <input
+                    type="text"
+                    value={testApiKey}
+                    onChange={(e) => setTestApiKey(e.target.value)}
+                    placeholder="Tempel API Key (rei_...)"
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-xs outline-none focus:border-amber-500 focus:bg-white"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">
+                    NIP Spesifik (Opsional)
+                  </label>
+                  <input
+                    type="text"
+                    value={testNip}
+                    onChange={(e) => setTestNip(e.target.value)}
+                    placeholder="Kosongkan untuk ambil semua, atau isi EMA.0821001"
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium outline-none focus:border-amber-500 focus:bg-white"
+                  />
+                </div>
+
+                <button
+                  onClick={handleTestApi}
+                  disabled={testingApi || !testApiKey.trim()}
+                  className="inline-flex items-center gap-2 rounded-xl bg-amber-500 px-4 py-2 text-xs font-bold text-white hover:bg-amber-600 disabled:opacity-50"
+                >
+                  {testingApi ? "Mengirim..." : "Kirim Request"}
+                </button>
+              </div>
+
+              {testResult && (
+                <pre className="max-h-72 overflow-auto rounded-xl bg-slate-900 p-3.5 font-mono text-xs text-emerald-300">
+                  {testResult}
+                </pre>
+              )}
+            </div>
+          </section>
+        )}
+      </main>
+    </div>
+  );
+}
