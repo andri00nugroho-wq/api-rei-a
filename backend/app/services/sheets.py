@@ -1,6 +1,7 @@
 import csv
 import io
 import re
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -12,6 +13,13 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.models import Employee, SyncLog
+
+_CACHE_TTL_SECONDS = 60
+_sheet_cache: dict[str, object] = {
+    "fetched_at": 0.0,
+    "fetched_dt": None,
+    "rows": [],
+}
 
 
 HEADER_ALIASES: dict[str, set[str]] = {
@@ -112,6 +120,53 @@ def _derive_kategori_jabatan(posisi: str, sub_divisi: str) -> str:
     if posisi.strip().lower() == "head" and sub_divisi.strip().lower() == "frontliner":
         return "Head Store"
     return posisi.strip()
+
+
+def get_employees_from_sheet(force_refresh: bool = False) -> tuple[list[dict], datetime]:
+    """Fetch employee rows directly from Google Sheet with a 60s in-memory cache."""
+    now_mono = time.monotonic()
+    cached_rows = _sheet_cache["rows"]
+    cached_dt = _sheet_cache["fetched_dt"]
+    if (
+        not force_refresh
+        and cached_rows
+        and cached_dt is not None
+        and (now_mono - float(_sheet_cache["fetched_at"])) < _CACHE_TTL_SECONDS
+    ):
+        return cached_rows, cached_dt  # type: ignore[return-value]
+
+    rows = fetch_sheet_rows()
+    header_idx, col_map = _find_header_row(rows)
+    data_rows = rows[header_idx + 1 :]
+    now_dt = datetime.now(timezone.utc)
+
+    parsed: dict[str, dict] = {}
+    for row in data_rows:
+        nip = _cell(row, col_map.get("nip"))
+        nama = _cell(row, col_map.get("nama"))
+        if not nip or not nama:
+            continue
+        sub_divisi = _cell(row, col_map.get("sub_divisi"))
+        posisi_jabatan = _cell(row, col_map.get("posisi_jabatan"))
+        kategori_jabatan = _cell(row, col_map.get("kategori_jabatan")) or _derive_kategori_jabatan(
+            posisi_jabatan, sub_divisi
+        )
+        parsed[nip] = {
+            "nip": nip,
+            "nama": nama,
+            "cabang": _cell(row, col_map.get("cabang")),
+            "perusahaan": _cell(row, col_map.get("perusahaan")),
+            "sub_divisi": sub_divisi,
+            "posisi_jabatan": posisi_jabatan,
+            "kategori_jabatan": kategori_jabatan,
+            "updated_at": now_dt,
+        }
+
+    result = sorted(parsed.values(), key=lambda x: x["nip"])
+    _sheet_cache["fetched_at"] = now_mono
+    _sheet_cache["fetched_dt"] = now_dt
+    _sheet_cache["rows"] = result
+    return result, now_dt
 
 
 def sync_employees_from_sheet(db: Session) -> SyncLog:

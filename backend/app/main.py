@@ -19,7 +19,11 @@ from app.schemas import (
     EmployeeOut,
     SyncResponse,
 )
-from app.services.sheets import seed_sample_employees, sync_employees_from_sheet
+from app.services.sheets import (
+    get_employees_from_sheet,
+    seed_sample_employees,
+    sync_employees_from_sheet,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +51,52 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+def _query_employees_from_sheet(
+    search: str | None = None,
+    perusahaan: str | None = None,
+    sub_divisi: str | None = None,
+    kategori_jabatan: str | None = None,
+    limit: int = 100,
+    offset: int = 0,
+) -> EmployeeListResponse:
+    rows, _ = get_employees_from_sheet()
+    filtered = rows
+
+    if search:
+        q = search.strip().lower()
+        filtered = [
+            r
+            for r in filtered
+            if q
+            in " ".join(
+                [
+                    r["nip"],
+                    r["nama"],
+                    r["cabang"],
+                    r["perusahaan"],
+                    r["sub_divisi"],
+                    r["posisi_jabatan"],
+                    r["kategori_jabatan"],
+                ]
+            ).lower()
+        ]
+    if perusahaan:
+        filtered = [r for r in filtered if r["perusahaan"] == perusahaan]
+    if sub_divisi:
+        filtered = [r for r in filtered if r["sub_divisi"] == sub_divisi]
+    if kategori_jabatan:
+        filtered = [r for r in filtered if r["kategori_jabatan"] == kategori_jabatan]
+
+    total = len(filtered)
+    sliced = filtered[offset : offset + limit]
+    return EmployeeListResponse(
+        total=total,
+        limit=limit,
+        offset=offset,
+        data=[EmployeeOut(**r) for r in sliced],
+    )
 
 
 def _query_employees(
@@ -114,24 +164,23 @@ def list_employees_v1(
     perusahaan: str | None = Query(default=None),
     sub_divisi: str | None = Query(default=None),
     kategori_jabatan: str | None = Query(default=None),
-    limit: int = Query(default=100, ge=1, le=500),
+    limit: int = Query(default=100, ge=1, le=5000),
     offset: int = Query(default=0, ge=0),
     _: ApiKey = Depends(verify_api_key),
-    db: Session = Depends(get_db),
 ):
-    return _query_employees(db, search, perusahaan, sub_divisi, kategori_jabatan, limit, offset)
+    return _query_employees_from_sheet(search, perusahaan, sub_divisi, kategori_jabatan, limit, offset)
 
 
 @app.get("/api/v1/employees/{nip}", response_model=EmployeeOut, tags=["Public API v1"])
 def get_employee_by_nip_v1(
     nip: str,
     _: ApiKey = Depends(verify_api_key),
-    db: Session = Depends(get_db),
 ):
-    emp = db.scalar(select(Employee).where(Employee.nip == nip))
+    rows, _ = get_employees_from_sheet()
+    emp = next((r for r in rows if r["nip"] == nip), None)
     if not emp:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Karyawan tidak ditemukan.")
-    return EmployeeOut.model_validate(emp)
+    return EmployeeOut(**emp)
 
 
 # ==============================================================================
@@ -139,24 +188,25 @@ def get_employee_by_nip_v1(
 # ==============================================================================
 @app.get("/api/dashboard/stats", response_model=DashboardStats, tags=["Dashboard"])
 def get_dashboard_stats(db: Session = Depends(get_db)):
-    total_employees = db.scalar(select(func.count(Employee.id))) or 0
-    total_companies = db.scalar(
-        select(func.count(func.distinct(Employee.perusahaan))).where(Employee.perusahaan != "")
-    ) or 0
-    active_api_keys = db.scalar(
-        select(func.count(ApiKey.id)).where(ApiKey.is_active.is_(True))
-    ) or 0
-    total_api_requests = db.scalar(select(func.coalesce(func.sum(ApiKey.request_count), 0))) or 0
-    last_sync_row = db.scalar(select(SyncLog).order_by(desc(SyncLog.synced_at)).limit(1))
-    last_sync = (
-        SyncResponse(
-            status=last_sync_row.status,
-            rows_synced=last_sync_row.rows_synced,
-            message=last_sync_row.message,
-            synced_at=last_sync_row.synced_at,
-        )
-        if last_sync_row
-        else None
+    rows, fetched_dt = get_employees_from_sheet()
+    total_employees = len(rows)
+    total_companies = len({r["perusahaan"] for r in rows if r["perusahaan"]})
+
+    active_api_keys = 0
+    total_api_requests = 0
+    try:
+        active_api_keys = db.scalar(
+            select(func.count(ApiKey.id)).where(ApiKey.is_active.is_(True))
+        ) or 0
+        total_api_requests = db.scalar(select(func.coalesce(func.sum(ApiKey.request_count), 0))) or 0
+    except Exception as exc:
+        logger.warning("API Key stats unavailable: %s", exc)
+
+    last_sync = SyncResponse(
+        status="success",
+        rows_synced=total_employees,
+        message="Data diambil langsung dari Google Sheet.",
+        synced_at=fetched_dt,
     )
     return DashboardStats(
         total_employees=total_employees,
@@ -174,20 +224,29 @@ def list_employees_dashboard(
     sub_divisi: str | None = Query(default=None),
     limit: int = Query(default=5000, ge=1, le=10000),
     offset: int = Query(default=0, ge=0),
-    db: Session = Depends(get_db),
 ):
-    return _query_employees(db, search, perusahaan, sub_divisi, None, limit, offset)
+    return _query_employees_from_sheet(search, perusahaan, sub_divisi, None, limit, offset)
 
 
 @app.post("/api/dashboard/sync", response_model=SyncResponse, tags=["Dashboard"])
-def trigger_sheet_sync(db: Session = Depends(get_db)):
-    log = sync_employees_from_sheet(db)
-    return SyncResponse(
-        status=log.status,
-        rows_synced=log.rows_synced,
-        message=log.message,
-        synced_at=log.synced_at,
-    )
+def trigger_sheet_sync():
+    try:
+        rows, fetched_dt = get_employees_from_sheet(force_refresh=True)
+        return SyncResponse(
+            status="success",
+            rows_synced=len(rows),
+            message=f"Berhasil memuat {len(rows)} data karyawan langsung dari Google Sheet.",
+            synced_at=fetched_dt,
+        )
+    except Exception as exc:
+        from datetime import datetime, timezone
+
+        return SyncResponse(
+            status="error",
+            rows_synced=0,
+            message=str(exc),
+            synced_at=datetime.now(timezone.utc),
+        )
 
 
 @app.post("/api/dashboard/seed-sample", response_model=SyncResponse, tags=["Dashboard"])
@@ -203,8 +262,12 @@ def load_sample_data(db: Session = Depends(get_db)):
 
 @app.get("/api/dashboard/keys", response_model=list[ApiKeyOut], tags=["Dashboard"])
 def list_api_keys(db: Session = Depends(get_db)):
-    keys = db.scalars(select(ApiKey).order_by(desc(ApiKey.created_at))).all()
-    return [ApiKeyOut.model_validate(k) for k in keys]
+    try:
+        keys = db.scalars(select(ApiKey).order_by(desc(ApiKey.created_at))).all()
+        return [ApiKeyOut.model_validate(k) for k in keys]
+    except Exception as exc:
+        logger.warning("List API keys unavailable: %s", exc)
+        return []
 
 
 @app.post(
