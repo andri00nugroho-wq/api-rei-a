@@ -66,10 +66,32 @@ export interface DashboardStats {
   last_sync: SyncResponse | null;
 }
 
+export interface UserItem {
+  id: number;
+  username: string;
+  role: "superadmin" | "user" | string;
+  is_active: boolean;
+  last_login_at: string | null;
+  created_at: string;
+}
+
+export interface AuthResponse {
+  user: UserItem;
+}
+
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const baseUrl = getApiBaseUrl();
   const res = await fetch(`${baseUrl}${path}`, {
     ...options,
+    credentials: "include",
     headers: {
       "Content-Type": "application/json",
       ...(options?.headers || {}),
@@ -78,7 +100,16 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
   });
   if (!res.ok) {
     const text = await res.text();
-    throw new Error(text || `HTTP ${res.status}`);
+    let msg = text || `HTTP ${res.status}`;
+    try {
+      const parsed = JSON.parse(text);
+      if (parsed?.detail) {
+        msg = typeof parsed.detail === "string" ? parsed.detail : JSON.stringify(parsed.detail);
+      }
+    } catch {
+      // keep raw text
+    }
+    throw new ApiError(msg, res.status);
   }
   if (res.status === 204) {
     return undefined as T;
@@ -87,6 +118,25 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  login: (username: string, password: string) =>
+    request<AuthResponse>("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ username, password }),
+    }),
+  logout: () => request<void>("/api/auth/logout", { method: "POST" }),
+  me: () => request<UserItem>("/api/auth/me"),
+  getUsers: () => request<UserItem[]>("/api/dashboard/users"),
+  createUser: (payload: { username: string; password: string; role: "user" | "superadmin" }) =>
+    request<UserItem>("/api/dashboard/users", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  toggleUser: (id: number) =>
+    request<UserItem>(`/api/dashboard/users/${id}/toggle`, {
+      method: "PATCH",
+    }),
+  deleteUser: (id: number) =>
+    request<void>(`/api/dashboard/users/${id}`, { method: "DELETE" }),
   getStats: () => request<DashboardStats>("/api/dashboard/stats"),
   getEmployees: (search?: string, perusahaan?: string) => {
     const params = new URLSearchParams();

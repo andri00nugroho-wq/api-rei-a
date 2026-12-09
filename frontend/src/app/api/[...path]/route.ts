@@ -14,7 +14,7 @@ async function proxyRequest(
   ).toString();
 
   const headers = new Headers();
-  const forwardHeaders = ["content-type", "x-api-key", "authorization", "accept"];
+  const forwardHeaders = ["content-type", "x-api-key", "authorization", "accept", "cookie"];
   for (const h of forwardHeaders) {
     const val = req.headers.get(h);
     if (val) headers.set(h, val);
@@ -32,12 +32,21 @@ async function proxyRequest(
     });
 
     if (upstream.status === 204) {
-      return new NextResponse(null, { status: 204 });
+      const res204 = new NextResponse(null, { status: 204 });
+      const setCookies = upstream.headers.getSetCookie?.() ?? [];
+      for (const sc of setCookies) {
+        res204.headers.append("set-cookie", sc);
+      }
+      return res204;
     }
 
     const resHeaders = new Headers();
     const contentType = upstream.headers.get("content-type");
     if (contentType) resHeaders.set("content-type", contentType);
+    const setCookies = upstream.headers.getSetCookie?.() ?? [];
+    for (const sc of setCookies) {
+      resHeaders.append("set-cookie", sc);
+    }
 
     const data = await upstream.arrayBuffer();
     return new NextResponse(data, {

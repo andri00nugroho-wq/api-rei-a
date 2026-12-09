@@ -21,6 +21,11 @@ class Settings(BaseSettings):
     api_port: int = 8000
     cors_origins: str = "http://localhost:3000"
 
+    auth_secret_key: str = "rei-dev-secret-change-in-production"
+    session_ttl_hours: int = 24
+    superadmin_username: str = "superadmin"
+    superadmin_password: str = "superadmin123"
+
     @property
     def sync_database_url(self) -> str:
         default_local = "postgresql+psycopg://postgres:postgres@localhost:5433/api_rei"

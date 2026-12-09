@@ -31,6 +31,9 @@ services:
       GOOGLE_SHEET_ID: ${GOOGLE_SHEET_ID:-1DYolz_6VzpFRNp5O3pj5xUbWURjcVwhAL2SzW7jAhLQ}
       GOOGLE_SHEET_GID: ${GOOGLE_SHEET_GID:-0}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,https://api-rei-staff.rajaemas.dev}
+      AUTH_SECRET_KEY: ${AUTH_SECRET_KEY:-rei-dev-secret-change-in-production}
+      SUPERADMIN_USERNAME: ${SUPERADMIN_USERNAME:-superadmin}
+      SUPERADMIN_PASSWORD: ${SUPERADMIN_PASSWORD:-superadmin123}
     ports:
       - "8000:8000"
 

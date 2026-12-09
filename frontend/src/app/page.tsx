@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import {
   Activity,
   Building2,
@@ -9,29 +10,39 @@ import {
   Copy,
   Database,
   KeyRound,
+  LogOut,
   Plus,
   RefreshCw,
   Search,
   ShieldCheck,
   Trash2,
+  UserCog,
+  UserPlus,
   Users,
 } from "lucide-react";
 import {
+  ApiError,
   ApiKeyItem,
   DashboardStats,
   Employee,
+  UserItem,
   api,
   getApiBaseUrl,
   getPublicApiDisplayUrl,
 } from "@/lib/api";
 
-type TabType = "employees" | "keys" | "docs";
+type TabType = "employees" | "keys" | "docs" | "users";
 
 export default function DashboardPage() {
+  const router = useRouter();
+  const [currentUser, setCurrentUser] = useState<UserItem | null>(null);
+  const [authChecked, setAuthChecked] = useState(false);
+
   const [activeTab, setActiveTab] = useState<TabType>("employees");
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [keys, setKeys] = useState<ApiKeyItem[]>([]);
+  const [users, setUsers] = useState<UserItem[]>([]);
 
   const [search, setSearch] = useState("");
   const [companyFilter, setCompanyFilter] = useState("");
@@ -48,6 +59,12 @@ export default function DashboardPage() {
   const [revealedKey, setRevealedKey] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState(false);
 
+  // User management state (superadmin)
+  const [newUsername, setNewUsername] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [newUserRole, setNewUserRole] = useState<"user" | "superadmin">("user");
+  const [creatingUser, setCreatingUser] = useState(false);
+
   // Live API tester & docs state
   const [testApiKey, setTestApiKey] = useState("");
   const [testNip, setTestNip] = useState("");
@@ -59,18 +76,25 @@ export default function DashboardPage() {
   const [docLang, setDocLang] = useState<"curl" | "js" | "python" | "php">("curl");
   const [copiedSnippet, setCopiedSnippet] = useState(false);
 
-  const loadAll = useCallback(async () => {
+  const loadAll = useCallback(async (userOverride?: UserItem | null) => {
     try {
       setLoading(true);
-      const [statsRes, empRes, keysRes] = await Promise.all([
+      const user = userOverride ?? currentUser;
+      const [statsRes, empRes, keysRes, usersRes] = await Promise.all([
         api.getStats(),
         api.getEmployees(),
         api.getKeys(),
+        user?.role === "superadmin" ? api.getUsers() : Promise.resolve([]),
       ]);
       setStats(statsRes);
       setEmployees(empRes.data);
       setKeys(keysRes);
+      setUsers(usersRes);
     } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        router.replace("/login");
+        return;
+      }
       setNotice({
         type: "error",
         text: `Gagal terhubung ke backend (${getPublicApiDisplayUrl()}): ${
@@ -80,11 +104,26 @@ export default function DashboardPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [currentUser, router]);
 
   useEffect(() => {
-    loadAll();
-  }, [loadAll]);
+    let active = true;
+    api
+      .me()
+      .then((user) => {
+        if (!active) return;
+        setCurrentUser(user);
+        setAuthChecked(true);
+        loadAll(user);
+      })
+      .catch(() => {
+        if (active) router.replace("/login");
+      });
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [router]);
 
   const companies = useMemo(() => {
     const set = new Set(employees.map((e) => e.perusahaan).filter(Boolean));
@@ -193,6 +232,69 @@ export default function DashboardPage() {
     }
   }
 
+  async function handleLogout() {
+    try {
+      await api.logout();
+    } finally {
+      router.replace("/login");
+    }
+  }
+
+  async function handleCreateUser(e: React.FormEvent) {
+    e.preventDefault();
+    if (!newUsername.trim() || !newPassword) return;
+    setCreatingUser(true);
+    setNotice(null);
+    try {
+      const created = await api.createUser({
+        username: newUsername.trim(),
+        password: newPassword,
+        role: newUserRole,
+      });
+      setNewUsername("");
+      setNewPassword("");
+      setNewUserRole("user");
+      setNotice({
+        type: "success",
+        text: `User '${created.username}' berhasil ditambahkan (${created.role}).`,
+      });
+      await loadAll();
+    } catch (err) {
+      setNotice({
+        type: "error",
+        text: err instanceof Error ? err.message : "Gagal menambahkan user",
+      });
+    } finally {
+      setCreatingUser(false);
+    }
+  }
+
+  async function handleToggleUser(id: number) {
+    setNotice(null);
+    try {
+      await api.toggleUser(id);
+      await loadAll();
+    } catch (err) {
+      setNotice({
+        type: "error",
+        text: err instanceof Error ? err.message : "Gagal mengubah status user",
+      });
+    }
+  }
+
+  async function handleDeleteUser(id: number) {
+    setNotice(null);
+    try {
+      await api.deleteUser(id);
+      await loadAll();
+    } catch (err) {
+      setNotice({
+        type: "error",
+        text: err instanceof Error ? err.message : "Gagal menghapus user",
+      });
+    }
+  }
+
   async function copyText(text: string) {
     await navigator.clipboard.writeText(text);
     setCopiedKey(true);
@@ -246,6 +348,16 @@ export default function DashboardPage() {
     }
   }
 
+  if (!authChecked) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4">
+        <p className="text-sm font-semibold text-slate-500">
+          Memeriksa sesi login...
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-slate-50">
       {/* Header */}
@@ -267,7 +379,21 @@ export default function DashboardPage() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
+            {currentUser && (
+              <div className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-700">
+                <span>{currentUser.username}</span>
+                <span
+                  className={`rounded-md px-1.5 py-0.5 text-[10px] font-extrabold uppercase ${
+                    currentUser.role === "superadmin"
+                      ? "bg-amber-100 text-amber-800"
+                      : "bg-slate-200 text-slate-700"
+                  }`}
+                >
+                  {currentUser.role}
+                </span>
+              </div>
+            )}
             <button
               onClick={handleSeedSample}
               disabled={syncing}
@@ -285,6 +411,13 @@ export default function DashboardPage() {
                 className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`}
               />
               {syncing ? "Menyinkronkan..." : "Sync Google Sheet"}
+            </button>
+            <button
+              onClick={handleLogout}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-bold text-rose-700 transition hover:bg-rose-100"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              Keluar
             </button>
           </div>
         </div>
@@ -392,6 +525,20 @@ export default function DashboardPage() {
             <Code2 className="h-4 w-4" />
             Lihat &amp; Test API
           </button>
+
+          {currentUser?.role === "superadmin" && (
+            <button
+              onClick={() => setActiveTab("users")}
+              className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-bold transition ${
+                activeTab === "users"
+                  ? "bg-slate-900 text-white"
+                  : "bg-white text-slate-600 border border-slate-200 hover:bg-slate-100"
+              }`}
+            >
+              <UserCog className="h-4 w-4" />
+              Kelola User
+            </button>
+          )}
         </div>
 
         {/* TAB 1: Data Karyawan */}
@@ -952,6 +1099,159 @@ export default function DashboardPage() {
             </section>
           );
         })()}
+
+        {/* TAB 4: Kelola User (Superadmin Only) */}
+        {activeTab === "users" && currentUser?.role === "superadmin" && (
+          <section className="space-y-4">
+            <div className="rounded-2xl border border-slate-200 bg-white p-5">
+              <h2 className="text-base font-extrabold text-slate-900">
+                Tambah User Baru
+              </h2>
+              <p className="mt-0.5 text-xs font-medium text-slate-500">
+                User yang ditambahkan dapat login ke dashboard menggunakan username dan password.
+              </p>
+
+              <form
+                onSubmit={handleCreateUser}
+                className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-4"
+              >
+                <input
+                  type="text"
+                  required
+                  minLength={3}
+                  maxLength={64}
+                  value={newUsername}
+                  onChange={(e) => setNewUsername(e.target.value)}
+                  placeholder="Username (mis. staff_rei)"
+                  className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-sm font-medium text-slate-800 outline-none focus:border-amber-500 focus:bg-white"
+                />
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  maxLength={128}
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="Password (min. 6 karakter)"
+                  className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-sm font-medium text-slate-800 outline-none focus:border-amber-500 focus:bg-white"
+                />
+                <select
+                  value={newUserRole}
+                  onChange={(e) =>
+                    setNewUserRole(e.target.value as "user" | "superadmin")
+                  }
+                  className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-sm font-semibold text-slate-800 outline-none focus:border-amber-500 focus:bg-white"
+                >
+                  <option value="user">User</option>
+                  <option value="superadmin">Superadmin</option>
+                </select>
+                <button
+                  type="submit"
+                  disabled={creatingUser || !newUsername.trim() || newPassword.length < 6}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-amber-500 px-4 py-2 text-sm font-bold text-white shadow-xs transition hover:bg-amber-600 disabled:opacity-50"
+                >
+                  <UserPlus className="h-4 w-4" />
+                  {creatingUser ? "Menyimpan..." : "Tambah User"}
+                </button>
+              </form>
+            </div>
+
+            <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
+              <div className="border-b border-slate-200 px-5 py-3.5">
+                <h3 className="text-sm font-extrabold text-slate-900">
+                  Daftar User ({users.length})
+                </h3>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead className="bg-slate-50 text-xs font-bold uppercase tracking-wider text-slate-500">
+                    <tr>
+                      <th className="px-4 py-3">Username</th>
+                      <th className="px-4 py-3">Role</th>
+                      <th className="px-4 py-3">Status</th>
+                      <th className="px-4 py-3">Login Terakhir</th>
+                      <th className="px-4 py-3 text-right">Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {users.length === 0 ? (
+                      <tr>
+                        <td
+                          colSpan={5}
+                          className="px-4 py-10 text-center text-slate-400"
+                        >
+                          Belum ada user terdaftar.
+                        </td>
+                      </tr>
+                    ) : (
+                      users.map((u) => {
+                        const isSelf = u.id === currentUser.id;
+                        return (
+                          <tr key={u.id} className="hover:bg-slate-50/80">
+                            <td className="px-4 py-3 font-bold text-slate-900">
+                              {u.username}
+                              {isSelf && (
+                                <span className="ml-2 rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-500">
+                                  Anda
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-4 py-3">
+                              <span
+                                className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-bold ${
+                                  u.role === "superadmin"
+                                    ? "bg-amber-50 text-amber-700"
+                                    : "bg-slate-100 text-slate-700"
+                                }`}
+                              >
+                                {u.role}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3">
+                              <span
+                                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-bold ${
+                                  u.is_active
+                                    ? "bg-emerald-50 text-emerald-700"
+                                    : "bg-rose-50 text-rose-700"
+                                }`}
+                              >
+                                {u.is_active ? "Aktif" : "Nonaktif"}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3 text-xs text-slate-500">
+                              {u.last_login_at
+                                ? new Date(u.last_login_at).toLocaleString("id-ID")
+                                : "Belum pernah"}
+                            </td>
+                            <td className="px-4 py-3 text-right">
+                              <div className="inline-flex items-center gap-2">
+                                <button
+                                  onClick={() => handleToggleUser(u.id)}
+                                  disabled={isSelf}
+                                  className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+                                >
+                                  {u.is_active ? "Nonaktifkan" : "Aktifkan"}
+                                </button>
+                                <button
+                                  onClick={() => handleDeleteUser(u.id)}
+                                  disabled={isSelf}
+                                  className="rounded-lg border border-rose-200 bg-rose-50 p-1.5 text-rose-600 hover:bg-rose-100 disabled:opacity-40"
+                                  title="Hapus User"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+        )}
       </main>
     </div>
   );
