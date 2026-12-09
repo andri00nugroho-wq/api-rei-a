@@ -277,20 +277,28 @@ def list_api_keys(db: Session = Depends(get_db)):
     tags=["Dashboard"],
 )
 def create_api_key(payload: ApiKeyCreate, db: Session = Depends(get_db)):
-    raw_key, key_prefix, key_hash = generate_api_key()
-    api_key = ApiKey(
-        name=payload.name.strip(),
-        key_prefix=key_prefix,
-        key_hash=key_hash,
-        is_active=True,
-    )
-    db.add(api_key)
-    db.commit()
-    db.refresh(api_key)
-    return ApiKeyCreateResponse(
-        api_key=raw_key,
-        key_info=ApiKeyOut.model_validate(api_key),
-    )
+    try:
+        Base.metadata.create_all(bind=engine, checkfirst=True)
+        raw_key, key_prefix, key_hash = generate_api_key()
+        api_key = ApiKey(
+            name=payload.name.strip(),
+            key_prefix=key_prefix,
+            key_hash=key_hash,
+            is_active=True,
+        )
+        db.add(api_key)
+        db.commit()
+        db.refresh(api_key)
+        return ApiKeyCreateResponse(
+            api_key=raw_key,
+            key_info=ApiKeyOut.model_validate(api_key),
+        )
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"Database PostgreSQL belum terhubung atau error: {exc}",
+        )
 
 
 @app.patch("/api/dashboard/keys/{key_id}/toggle", response_model=ApiKeyOut, tags=["Dashboard"])
