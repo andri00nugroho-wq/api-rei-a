@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -10,6 +11,8 @@ class Settings(BaseSettings):
     )
 
     database_url: str = "postgresql+psycopg://postgres:postgres@localhost:5433/api_rei"
+    postgres_url: str | None = None
+    postgres_url_non_pooling: str | None = None
     google_sheet_id: str = "1DYolz_6VzpFRNp5O3pj5xUbWURjcVwhAL2SzW7jAhLQ"
     google_sheet_gid: str = "0"
     google_service_account_file: str | None = None
@@ -20,14 +23,19 @@ class Settings(BaseSettings):
 
     @property
     def sync_database_url(self) -> str:
-        url = self.database_url.strip()
+        default_local = "postgresql+psycopg://postgres:postgres@localhost:5433/api_rei"
+        raw = self.database_url.strip()
+        if raw == default_local:
+            raw = (self.postgres_url_non_pooling or self.postgres_url or raw).strip()
+
+        url = raw
         if url.startswith("postgresql+asyncpg://"):
             url = "postgresql+psycopg://" + url[len("postgresql+asyncpg://") :]
         elif url.startswith("postgres://"):
             url = "postgresql+psycopg://" + url[len("postgres://") :]
         elif url.startswith("postgresql://"):
             url = "postgresql+psycopg://" + url[len("postgresql://") :]
-        url = url.replace("ssl=require", "sslmode=require")
+        url = re.sub(r"(?<![a-zA-Z0-9_])ssl=require", "sslmode=require", url)
         return url
 
     @property
