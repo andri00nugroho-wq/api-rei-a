@@ -7,6 +7,7 @@ from app.config import settings
 engine = create_engine(
     settings.sync_database_url,
     pool_pre_ping=True,
+    connect_args={"connect_timeout": 5},
     future=True,
 )
 

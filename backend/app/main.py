@@ -1,8 +1,9 @@
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, HTTPException, Query, status
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import desc, func, or_, select
+from sqlalchemy import desc, func, or_, select, text
 from sqlalchemy.orm import Session
 
 from app.auth import generate_api_key, verify_api_key
@@ -20,10 +21,15 @@ from app.schemas import (
 )
 from app.services.sheets import seed_sample_employees, sync_employees_from_sheet
 
+logger = logging.getLogger(__name__)
+
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    Base.metadata.create_all(bind=engine)
+    try:
+        Base.metadata.create_all(bind=engine)
+    except Exception as exc:
+        logger.warning("Database init skipped/failed on startup: %s", exc)
     yield
 
 
@@ -91,8 +97,12 @@ def _query_employees(
 
 
 @app.get("/api/health")
-def health_check():
-    return {"status": "ok"}
+def health_check(db: Session = Depends(get_db)):
+    try:
+        db.execute(text("SELECT 1"))
+        return {"status": "ok", "db": "connected"}
+    except Exception as exc:
+        return {"status": "ok", "db": f"error: {exc}"}
 
 
 # ==============================================================================
