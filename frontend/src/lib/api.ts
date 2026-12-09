@@ -1,5 +1,22 @@
-export const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const ENV_API_URL = (process.env.NEXT_PUBLIC_API_URL || "").replace(/\/+$/, "");
+
+export function getApiBaseUrl(): string {
+  if (typeof window !== "undefined") {
+    // If no custom backend URL is set or it matches the current origin,
+    // use relative path so Next.js rewrites proxy /api/* to FastAPI.
+    if (!ENV_API_URL || ENV_API_URL === window.location.origin) {
+      return "";
+    }
+  }
+  return ENV_API_URL;
+}
+
+export function getPublicApiDisplayUrl(): string {
+  if (typeof window !== "undefined") {
+    return ENV_API_URL || window.location.origin;
+  }
+  return ENV_API_URL || "http://localhost:8000";
+}
 
 export interface Employee {
   nip: string;
@@ -50,7 +67,8 @@ export interface DashboardStats {
 }
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
-  const res = await fetch(`${API_BASE_URL}${path}`, {
+  const baseUrl = getApiBaseUrl();
+  const res = await fetch(`${baseUrl}${path}`, {
     ...options,
     headers: {
       "Content-Type": "application/json",

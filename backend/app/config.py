@@ -19,6 +19,18 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:3000"
 
     @property
+    def sync_database_url(self) -> str:
+        url = self.database_url.strip()
+        if url.startswith("postgresql+asyncpg://"):
+            url = "postgresql+psycopg://" + url[len("postgresql+asyncpg://") :]
+        elif url.startswith("postgres://"):
+            url = "postgresql+psycopg://" + url[len("postgres://") :]
+        elif url.startswith("postgresql://"):
+            url = "postgresql+psycopg://" + url[len("postgresql://") :]
+        url = url.replace("ssl=require", "sslmode=require")
+        return url
+
+    @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
 

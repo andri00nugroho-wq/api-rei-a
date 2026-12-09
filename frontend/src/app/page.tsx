@@ -17,11 +17,12 @@ import {
   Users,
 } from "lucide-react";
 import {
-  API_BASE_URL,
   ApiKeyItem,
   DashboardStats,
   Employee,
   api,
+  getApiBaseUrl,
+  getPublicApiDisplayUrl,
 } from "@/lib/api";
 
 type TabType = "employees" | "keys" | "docs";
@@ -67,7 +68,7 @@ export default function DashboardPage() {
     } catch (err) {
       setNotice({
         type: "error",
-        text: `Gagal terhubung ke backend (${API_BASE_URL}): ${
+        text: `Gagal terhubung ke backend (${getPublicApiDisplayUrl()}): ${
           err instanceof Error ? err.message : "Unknown error"
         }`,
       });
@@ -197,9 +198,10 @@ export default function DashboardPage() {
     setTestingApi(true);
     setTestResult("");
     try {
+      const baseUrl = getApiBaseUrl();
       const endpoint = testNip.trim()
-        ? `${API_BASE_URL}/api/v1/employees/${encodeURIComponent(testNip.trim())}`
-        : `${API_BASE_URL}/api/v1/employees?limit=10`;
+        ? `${baseUrl}/api/v1/employees/${encodeURIComponent(testNip.trim())}`
+        : `${baseUrl}/api/v1/employees?limit=10`;
       const res = await fetch(endpoint, {
         headers: {
           "X-API-Key": testApiKey.trim(),
@@ -625,7 +627,7 @@ export default function DashboardPage() {
                 <p className="mt-0.5 text-xs font-medium text-slate-500">
                   Base URL:{" "}
                   <code className="font-mono font-bold text-slate-800">
-                    {API_BASE_URL}
+                    {getPublicApiDisplayUrl()}
                   </code>
                 </p>
               </div>
@@ -670,7 +672,7 @@ export default function DashboardPage() {
                 </p>
                 <pre className="overflow-x-auto rounded-xl bg-slate-900 p-3.5 font-mono text-xs text-slate-100">
 {`curl -H "X-API-Key: ${testApiKey || "rei_YOUR_API_KEY"}" \\
-  "${API_BASE_URL}/api/v1/employees"`}
+  "${getPublicApiDisplayUrl()}/api/v1/employees"`}
                 </pre>
               </div>
             </div>
